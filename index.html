@@ -239,6 +239,26 @@
         { id: 3, angle: (5 * Math.PI) / 6, charge: 0, targetCharge: 100, active: false, heat: 0 },
       ];
 
+      // Retrograde planetary arms sweeping periodically across the orrery
+      const retrogradeArms = [
+        {
+          id: 101,
+          orbitRadius: 98,
+          angle: 0.9,
+          speed: -0.42, // Counter-clockwise retrograde sweep
+          orbRadius: 13,
+          hitCooldown: 0,
+        },
+        {
+          id: 102,
+          orbitRadius: 148,
+          angle: 3.9,
+          speed: -0.29,
+          orbRadius: 16,
+          hitCooldown: 0,
+        },
+      ];
+
       // Active input tracking for smooth tilt controls
       const input = {
         tiltLeft: false,
@@ -462,8 +482,27 @@
           arm.mirrorTilt += (arm.targetTilt - arm.mirrorTilt) * blend;
         }
 
+        // Advance retrograde planetary arms on periodic orbital cycles
+        for (const ra of retrogradeArms) {
+          ra.angle = normalizeAngle(ra.angle + ra.speed * dt);
+          if (ra.hitCooldown > 0) {
+            ra.hitCooldown = Math.max(0, ra.hitCooldown - dt);
+          }
+        }
+
         // Update solar receivers from sunbeam hits within each acceptance cone
         const segments = traceSunbeams(STAGE.cx, STAGE.cy);
+
+        // Apply a brief balance jolt when a sunbeam strikes a retrograde arm
+        for (const seg of segments) {
+          if (seg.hitType !== "retrograde") continue;
+          const ra = retrogradeArms.find((a) => a.id === seg.hitId);
+          if (ra && ra.hitCooldown <= 0) {
+            const side = seg.x2 >= STAGE.cx ? 1 : -1;
+            state.angularVel += side * 0.16;
+            ra.hitCooldown = 0.45;
+          }
+        }
         for (const r of receivers) {
           const rx = STAGE.cx + Math.cos(r.angle) * (DOME_RADIUS - 2);
           const ry = STAGE.cy + Math.sin(r.angle) * (DOME_RADIUS - 2);
@@ -1023,6 +1062,41 @@
               }
             }
 
+            // Check ray-circle intersection with retrograde planetary orbs
+            let hitRetro = null;
+            for (const ra of retrogradeArms) {
+              const rx = cx + Math.cos(ra.angle) * ra.orbitRadius;
+              const ry = cy + Math.sin(ra.angle) * ra.orbitRadius;
+              const fx = ox - rx;
+              const fy = oy - ry;
+              const b = 2 * (fx * dx + fy * dy);
+              const c = fx * fx + fy * fy - ra.orbRadius * ra.orbRadius;
+              const disc = b * b - 4 * c;
+              if (disc < 0) continue;
+              const t = (-b - Math.sqrt(disc)) * 0.5;
+              if (t > 1.0 && t < bestT) {
+                bestT = t;
+                hitRetro = ra;
+                hitMirror = null;
+              }
+            }
+
+            if (hitRetro) {
+              const hx = ox + dx * bestT;
+              const hy = oy + dy * bestT;
+              segments.push({
+                x1: ox,
+                y1: oy,
+                x2: hx,
+                y2: hy,
+                bounce,
+                hit: true,
+                hitType: "retrograde",
+                hitId: hitRetro.id,
+              });
+              break; // Block & scatter beam at retrograde planetary arm
+            }
+
             if (!hitMirror) {
               const domeT = intersectRayCircle(ox, oy, dx, dy, cx, cy, DOME_RADIUS - 2);
               segments.push({
@@ -1203,6 +1277,56 @@
           ctx.beginPath();
           ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
           ctx.fill();
+
+          ctx.restore();
+        }
+      }
+
+      // Draw retrograde planetary arms sweeping across the orrery
+      function drawRetrogradeArms(ctx, cx, cy) {
+        for (const ra of retrogradeArms) {
+          const px = cx + Math.cos(ra.angle) * ra.orbitRadius;
+          const py = cy + Math.sin(ra.angle) * ra.orbitRadius;
+
+          ctx.save();
+
+          // Faint dashed retrograde orbit track
+          ctx.strokeStyle = "rgba(130, 152, 224, 0.14)";
+          ctx.lineWidth = 1;
+          ctx.setLineDash([4, 6]);
+          ctx.beginPath();
+          ctx.arc(cx, cy, ra.orbitRadius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Dark bronze/indigo radial sweep strut
+          ctx.strokeStyle = "rgba(116, 130, 178, 0.45)";
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ra.angle) * 24, cy + Math.sin(ra.angle) * 24);
+          ctx.lineTo(px, py);
+          ctx.stroke();
+
+          // Planetary orb body
+          const orb = ctx.createRadialGradient(
+            px - ra.orbRadius * 0.3,
+            py - ra.orbRadius * 0.3,
+            1,
+            px,
+            py,
+            ra.orbRadius
+          );
+          orb.addColorStop(0, "#9ab0f0");
+          orb.addColorStop(0.55, "#434f82");
+          orb.addColorStop(1, "#181d34");
+
+          ctx.fillStyle = orb;
+          ctx.strokeStyle = ra.hitCooldown > 0.25 ? "#ffd97d" : "rgba(164, 184, 240, 0.55)";
+          ctx.lineWidth = ra.hitCooldown > 0.25 ? 2 : 1.2;
+          ctx.beginPath();
+          ctx.arc(px, py, ra.orbRadius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
 
           ctx.restore();
         }
@@ -1420,6 +1544,9 @@
 
         // Solar receivers & concentration meters around the perimeter
         drawReceivers(ctx, cx, cy);
+
+        // Retrograde planetary arms sweeping across the orrery
+        drawRetrogradeArms(ctx, cx, cy);
 
         // Articulated epicycle brass arms with catoptric mirror heads
         for (const arm of arms) {
