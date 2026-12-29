@@ -717,6 +717,11 @@
             r.overheat = Math.max(0, r.overheat - 0.45 * dt);
           }
           r.overheatWarning = r.overheat >= 0.65;
+          if (r.overheat >= 1.0) {
+            state.status = "lost";
+            state.lossReason = `Receiver ${r.id} Overheated`;
+            return;
+          }
         }
 
         // Track solarReserve: drain when mirrors are overdriven, recharge from steady receiver hits
@@ -801,11 +806,11 @@
         if (absPos >= 1.0) {
           state.crystalPos = Math.sign(state.crystalPos);
           state.crystalVel = 0;
-          state.status = "gameover";
-          state.lossReason = "CRYSTAL SLID OFF BEAM";
+          state.status = "lost";
+          state.lossReason = "Crystal Fell Off Beam";
         } else if (state.crystalStress >= 100) {
-          state.status = "gameover";
-          state.lossReason = "CRYSTAL FRACTURED";
+          state.status = "lost";
+          state.lossReason = "Crystal Fractured";
         }
       }
 
@@ -1938,20 +1943,42 @@
           ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
           ctx.fillText("PRESS R TO PLAY AGAIN", STAGE.cx, STAGE.cy + 20);
           ctx.restore();
-        } else if (state.status === "gameover") {
+        } else if (state.status === "lost") {
+          // Translucent brass diagnostic panel over the frozen final frame
           ctx.save();
-          ctx.fillStyle = "rgba(8, 10, 18, 0.72)";
+          ctx.fillStyle = "rgba(8, 10, 18, 0.46)";
           ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          const pw = 360;
+          const ph = 136;
+          const px = STAGE.cx - pw / 2;
+          const py = STAGE.cy - ph / 2;
+
+          ctx.fillStyle = "rgba(18, 22, 34, 0.86)";
+          ctx.strokeStyle = "rgba(218, 174, 96, 0.72)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(px, py, pw, ph, 10);
+          ctx.fill();
+          ctx.stroke();
 
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = "#fca5a5";
-          ctx.font = 'bold 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-          ctx.fillText(state.lossReason || "CRYSTAL LOST", STAGE.cx, STAGE.cy - 14);
+          ctx.font = 'bold 20px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText(state.lossReason || "Crystal Fractured", STAGE.cx, py + 40);
 
-          ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
-          ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-          ctx.fillText("PRESS R TO RESTART", STAGE.cx, STAGE.cy + 20);
+          ctx.fillStyle = "rgba(218, 198, 158, 0.8)";
+          ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText(
+            `STRESS ${Math.round(state.crystalStress)}%  •  RESERVE ${Math.round(state.solarReserve)}%  •  STAGE ${state.level}`,
+            STAGE.cx,
+            py + 74
+          );
+
+          ctx.fillStyle = "rgba(226, 232, 240, 0.88)";
+          ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("PRESS R TO RESTART", STAGE.cx, py + 106);
           ctx.restore();
         }
       }
