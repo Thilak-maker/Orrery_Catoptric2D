@@ -179,6 +179,8 @@
         angularVel: 0,
         crystalPos: 0, // Normalized along beam [-1, 1]
         crystalVel: 0,
+        crystalStress: 0, // 0 to 100%
+        lossReason: "",
       };
 
       // Balance beam physics constants
@@ -189,6 +191,10 @@
       const BEAM_DAMPING = 3.2;
       const CRYSTAL_GRAVITY = 2.8;
       const CRYSTAL_DRAG = 1.9;
+      const STRESS_DRIFT_THRESHOLD = 0.25;
+      const STRESS_DRIFT_RATE = 18; // %/s at extreme edge
+      const STRESS_JERK_RATE = 42; // %/s multiplier for sharp angular acceleration
+      const STRESS_RECOVER_RATE = 12; // %/s recovery inside sweet spot
 
       // Epicycle arm data structure
       const arms = [
@@ -282,8 +288,28 @@
         };
       }
 
-      // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt
+      // Reset simulation state cleanly on R key after fracture/loss
+      function resetSimulation() {
+        state.status = "running";
+        state.beamAngle = 0;
+        state.angularVel = 0;
+        state.crystalPos = 0;
+        state.crystalVel = 0;
+        state.crystalStress = 0;
+        state.lossReason = "";
+        for (const r of receivers) {
+          r.charge = 0;
+          r.active = false;
+          r.heat = 0;
+        }
+      }
+
+      // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
       window.addEventListener("keydown", (event) => {
+        if (event.key === "r" || event.key === "R") {
+          resetSimulation();
+          return;
+        }
         if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
           input.tiltLeft = true;
           return;
@@ -493,7 +519,10 @@
         const netTorque =
           reflectionTorque + receiverTorque + gravityTorque + restoringTorque + dampingTorque;
 
+        const prevAngularVel = state.angularVel;
         state.angularVel += netTorque * dt;
+        const angularJerk = Math.abs(state.angularVel - prevAngularVel) / Math.max(dt, 0.001);
+
         state.beamAngle = clamp(
           state.beamAngle + state.angularVel * dt,
           -MAX_BEAM_ANGLE,
@@ -507,9 +536,32 @@
         const crystalAccel =
           Math.sin(state.beamAngle) * CRYSTAL_GRAVITY - state.crystalVel * CRYSTAL_DRAG;
         state.crystalVel += crystalAccel * dt;
-        state.crystalPos = clamp(state.crystalPos + state.crystalVel * dt, -0.96, 0.96);
-        if (Math.abs(state.crystalPos) >= 0.96) {
-          state.crystalVel *= -0.35;
+        state.crystalPos += state.crystalVel * dt;
+
+        // Increase crystalStress from off-center drift and sharp tilt jerks
+        const absPos = Math.abs(state.crystalPos);
+        if (absPos > STRESS_DRIFT_THRESHOLD) {
+          const driftFactor = (absPos - STRESS_DRIFT_THRESHOLD) / (1 - STRESS_DRIFT_THRESHOLD);
+          state.crystalStress += driftFactor * STRESS_DRIFT_RATE * dt;
+        } else {
+          state.crystalStress -= STRESS_RECOVER_RATE * dt;
+        }
+
+        if (angularJerk > 0.35) {
+          state.crystalStress += (angularJerk - 0.35) * STRESS_JERK_RATE * dt;
+        }
+
+        state.crystalStress = clamp(state.crystalStress, 0, 100);
+
+        // Trigger fracture / loss state if crystal slides off or stress hits 100%
+        if (absPos >= 1.0) {
+          state.crystalPos = Math.sign(state.crystalPos);
+          state.crystalVel = 0;
+          state.status = "gameover";
+          state.lossReason = "CRYSTAL SLID OFF BEAM";
+        } else if (state.crystalStress >= 100) {
+          state.status = "gameover";
+          state.lossReason = "CRYSTAL FRACTURED";
         }
       }
 
@@ -621,6 +673,32 @@
           ctx.roundRect(p.x + 12, p.y + 24, p.w - 24, p.h - 48, 3);
           ctx.stroke();
         }
+
+        // Left bezel live crystal stress meter
+        const lp = sidePanels[0];
+        const trackX = lp.x + 15;
+        const trackY = lp.y + 27;
+        const trackW = lp.w - 30;
+        const trackH = lp.h - 54;
+        const stressRatio = clamp(state.crystalStress / 100, 0, 1);
+        const fillH = trackH * stressRatio;
+
+        if (fillH > 0.5) {
+          const sGrad = ctx.createLinearGradient(0, trackY + trackH, 0, trackY);
+          sGrad.addColorStop(0, "#22d3ee");
+          sGrad.addColorStop(0.55, "#f59e0b");
+          sGrad.addColorStop(1, "#ef4444");
+          ctx.fillStyle = sGrad;
+          ctx.beginPath();
+          ctx.roundRect(trackX, trackY + (trackH - fillH), trackW, fillH, 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = "rgba(210, 224, 240, 0.58)";
+        ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.textAlign = "center";
+        ctx.fillText("STRESS", lp.x + lp.w / 2, lp.y + 15);
+        ctx.fillText(`${Math.round(state.crystalStress)}%`, lp.x + lp.w / 2, lp.y + lp.h - 9);
 
         // Bottom balance meter tray
         const tray = { x: 14, y: HEIGHT - 50, w: WIDTH - 28, h: 36 };
@@ -1356,6 +1434,24 @@
 
         // Tilting balance beam & fragile cyan crystal payload
         drawBalanceBeam(ctx);
+
+        // Fracture / loss state overlay
+        if (state.status === "gameover") {
+          ctx.save();
+          ctx.fillStyle = "rgba(8, 10, 18, 0.72)";
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#fca5a5";
+          ctx.font = 'bold 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText(state.lossReason || "CRYSTAL LOST", STAGE.cx, STAGE.cy - 14);
+
+          ctx.fillStyle = "rgba(226, 232, 240, 0.78)";
+          ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("PRESS R TO RESTART", STAGE.cx, STAGE.cy + 20);
+          ctx.restore();
+        }
       }
 
       // Core requestAnimationFrame loop
