@@ -448,8 +448,8 @@
       window.addEventListener("pointerdown", initAudio, { passive: true });
       window.addEventListener("keydown", initAudio, { passive: true });
 
-      // Reset simulation state cleanly on R key after fracture/loss
-      function resetSimulation() {
+      // Single unified reset function rebuilding arms, receivers, retrograde cycles, crystal state, and timers
+      function resetLevel(levelNum = state.level) {
         state.status = "running";
         state.beamAngle = 0;
         state.angularVel = 0;
@@ -458,7 +458,10 @@
         state.crystalStress = 0;
         state.solarReserve = 100;
         state.lossReason = "";
-        loadLevel(state.level);
+        input.draggingArmId = null;
+        input.tiltLeft = false;
+        input.tiltRight = false;
+        loadLevel(levelNum);
       }
 
       // Advance to the next stage (Level 1 -> Level 2)
@@ -466,24 +469,22 @@
         if (state.status !== "won") return;
         const nextLevel = state.level + 1;
         if (LEVELS[nextLevel]) {
-          state.status = "running";
-          state.beamAngle = 0;
-          state.angularVel = 0;
-          state.crystalPos = 0;
-          state.crystalVel = 0;
-          state.crystalStress = 0;
-          state.solarReserve = 100;
-          state.lossReason = "";
-          loadLevel(nextLevel);
+          resetLevel(nextLevel);
         }
       }
 
-      // Play button hitbox for the title overlay
+      // Play button hitbox for the title overlay & HUD restart icon hitbox
       const PLAY_BTN = {
         x: STAGE.cx - 86,
         y: STAGE.cy + 36,
         w: 172,
         h: 42,
+      };
+      const RESTART_BTN = {
+        x: STAGE.cx + 244,
+        y: 10,
+        w: 28,
+        h: 26,
       };
 
       // Keyboard selection & tilt controls: Enter/Space start, Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
@@ -500,7 +501,7 @@
           return;
         }
         if (event.key === "r" || event.key === "R") {
-          resetSimulation();
+          resetLevel(state.level);
           return;
         }
         if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
@@ -559,6 +560,17 @@
         }
         if (state.status === "won" && LEVELS[state.level + 1]) {
           advanceToNextStage();
+          return;
+        }
+        // Check clickable HUD restart icon
+        const clickPt = getCanvasPoint(event);
+        if (
+          clickPt.x >= RESTART_BTN.x &&
+          clickPt.x <= RESTART_BTN.x + RESTART_BTN.w &&
+          clickPt.y >= RESTART_BTN.y &&
+          clickPt.y <= RESTART_BTN.y + RESTART_BTN.h
+        ) {
+          resetLevel(state.level);
           return;
         }
         if (arms.length === 0) return;
@@ -1714,6 +1726,19 @@
           STAGE.cx,
           by + bh / 2
         );
+
+        // Clickable HUD restart icon (↻)
+        ctx.fillStyle = "rgba(9, 14, 24, 0.78)";
+        ctx.strokeStyle = "rgba(218, 178, 108, 0.42)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(RESTART_BTN.x, RESTART_BTN.y, RESTART_BTN.w, RESTART_BTN.h, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "rgba(236, 206, 138, 0.92)";
+        ctx.font = 'bold 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillText("↻", RESTART_BTN.x + RESTART_BTN.w / 2, RESTART_BTN.y + RESTART_BTN.h / 2 + 1);
 
         // Single-line control hint at the bottom
         ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
