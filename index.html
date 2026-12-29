@@ -187,11 +187,78 @@
         },
       ];
 
-      // Allow quick selection preview via number keys 1-3
+      // Compute shared pivot and mirror head coordinates for an arm
+      function getArmGeometry(arm) {
+        const pivotX = STAGE.cx + Math.cos(arm.angle) * arm.orbitRadius;
+        const pivotY = STAGE.cy + Math.sin(arm.angle) * arm.orbitRadius;
+        const armDir = arm.angle + (arm.retrograde ? -Math.PI * 0.28 : Math.PI * 0.28);
+        const headX = pivotX + Math.cos(armDir) * arm.length;
+        const headY = pivotY + Math.sin(armDir) * arm.length;
+        return { pivotX, pivotY, armDir, headX, headY };
+      }
+
+      // Ensure selectedArmId always points to an existing arm across any level arm count
+      function ensureValidSelection() {
+        if (arms.length === 0) {
+          state.selectedArmId = null;
+          return;
+        }
+        const exists = arms.some((arm) => arm.id === state.selectedArmId);
+        if (!exists) {
+          state.selectedArmId = arms[0].id;
+        }
+      }
+
+      // Cycle selected arm reliably regardless of arm count
+      function cycleSelectedArm(step = 1) {
+        if (arms.length === 0) return;
+        ensureValidSelection();
+        const currentIndex = arms.findIndex((arm) => arm.id === state.selectedArmId);
+        const nextIndex = (currentIndex + step + arms.length) % arms.length;
+        state.selectedArmId = arms[nextIndex].id;
+      }
+
+      // Keyboard selection: Tab (Shift+Tab backwards), E (cycle forward), or 1-9 direct select
       window.addEventListener("keydown", (event) => {
+        if (event.key === "Tab") {
+          event.preventDefault();
+          cycleSelectedArm(event.shiftKey ? -1 : 1);
+          return;
+        }
+        if (event.key === "e" || event.key === "E") {
+          event.preventDefault();
+          cycleSelectedArm(1);
+          return;
+        }
         const index = parseInt(event.key, 10) - 1;
         if (index >= 0 && index < arms.length) {
           state.selectedArmId = arms[index].id;
+        }
+      });
+
+      // Mouse click selection on mirror heads (responsive canvas coordinate mapping)
+      canvas.addEventListener("pointerdown", (event) => {
+        if (arms.length === 0) return;
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = WIDTH / rect.width;
+        const scaleY = HEIGHT / rect.height;
+        const mx = (event.clientX - rect.left) * scaleX;
+        const my = (event.clientY - rect.top) * scaleY;
+
+        let closestArm = null;
+        let closestDist = 30; // Generous click hit radius around each mirror head
+
+        for (const arm of arms) {
+          const { headX, headY } = getArmGeometry(arm);
+          const dist = Math.hypot(mx - headX, my - headY);
+          if (dist <= closestDist) {
+            closestDist = dist;
+            closestArm = arm;
+          }
+        }
+
+        if (closestArm) {
+          state.selectedArmId = closestArm.id;
         }
       });
 
@@ -233,6 +300,7 @@
 
         if (state.status !== "running") return;
 
+        ensureValidSelection();
         state.time += dt;
       }
 
@@ -430,30 +498,55 @@
 
       // Draw an articulated epicycle brass arm with pivot gear ticks and curved catoptric mirror head
       function drawEpicycleArm(ctx, cx, cy, arm, isSelected) {
-        const pivotX = cx + Math.cos(arm.angle) * arm.orbitRadius;
-        const pivotY = cy + Math.sin(arm.angle) * arm.orbitRadius;
-
-        // Articulated epicycle forearm direction (retrograde flips offset orientation)
-        const armDir = arm.angle + (arm.retrograde ? -Math.PI * 0.28 : Math.PI * 0.28);
-        const headX = pivotX + Math.cos(armDir) * arm.length;
-        const headY = pivotY + Math.sin(armDir) * arm.length;
+        const { pivotX, pivotY, armDir, headX, headY } = getArmGeometry(arm);
 
         ctx.save();
 
-        // Selection halo glow on pivot and head
+        // Crisp golden selection reticle / corner brackets around the selected mirror
         if (isSelected) {
           ctx.save();
-          ctx.strokeStyle = "rgba(138, 214, 255, 0.55)";
-          ctx.lineWidth = 2;
-          ctx.shadowColor = "rgba(120, 205, 255, 0.85)";
-          ctx.shadowBlur = 14;
+          const pulse = 1 + Math.sin(state.time * 4.5) * 0.05;
+          const r = 24 * pulse;
+          const b = 7;
+
+          ctx.strokeStyle = "#ffd97d";
+          ctx.lineWidth = 1.8;
+          ctx.shadowColor = "rgba(255, 208, 96, 0.75)";
+          ctx.shadowBlur = 10;
+
+          // Pivot selection ring
           ctx.beginPath();
-          ctx.arc(pivotX, pivotY, 16, 0, Math.PI * 2);
+          ctx.arc(pivotX, pivotY, 15, 0, Math.PI * 2);
           ctx.stroke();
 
-          ctx.beginPath();
-          ctx.arc(headX, headY, 20, 0, Math.PI * 2);
-          ctx.stroke();
+          // Four golden corner brackets around mirror head
+          ctx.translate(headX, headY);
+          const corners = [
+            [-r, -r, 1, 1],
+            [r, -r, -1, 1],
+            [r, r, -1, -1],
+            [-r, r, 1, -1],
+          ];
+          for (const [x, y, sx, sy] of corners) {
+            ctx.beginPath();
+            ctx.moveTo(x + sx * b, y);
+            ctx.lineTo(x, y);
+            ctx.lineTo(x, y + sy * b);
+            ctx.stroke();
+          }
+
+          // Subtle cardinal ticks
+          ctx.shadowBlur = 0;
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = "rgba(255, 224, 138, 0.85)";
+          for (let i = 0; i < 4; i++) {
+            const a = (i * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(a) * (r + 1), Math.sin(a) * (r + 1));
+            ctx.lineTo(Math.cos(a) * (r + 5), Math.sin(a) * (r + 5));
+            ctx.stroke();
+          }
+
           ctx.restore();
         }
 
