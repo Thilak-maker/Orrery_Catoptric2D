@@ -246,6 +246,12 @@
       const arms = [];
       const receivers = [];
       const retrogradeArms = [];
+      const particles = [];
+
+      function spawnParticle(x, y, vx, vy, radius, life, color) {
+        if (particles.length >= 180) return;
+        particles.push({ x, y, vx, vy, radius, life, maxLife: life, color });
+      }
 
       function loadLevel(levelNum) {
         const def = LEVELS[levelNum] || LEVELS[1];
@@ -461,6 +467,7 @@
         input.draggingArmId = null;
         input.tiltLeft = false;
         input.tiltRight = false;
+        particles.length = 0;
         loadLevel(levelNum);
       }
 
@@ -850,6 +857,64 @@
         } else if (state.crystalStress >= 100) {
           state.status = "lost";
           state.lossReason = "Crystal Fractured";
+        }
+
+        // Spawn golden dust motes along active sunbeams and sparks at contact points
+        for (const seg of segments) {
+          if (Math.random() < 0.22) {
+            const t = Math.random();
+            spawnParticle(
+              seg.x1 + (seg.x2 - seg.x1) * t,
+              seg.y1 + (seg.y2 - seg.y1) * t,
+              (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 14 - 6,
+              1 + Math.random() * 1.4,
+              0.45 + Math.random() * 0.45,
+              "rgba(255, 224, 138, 0.85)"
+            );
+          }
+          if (seg.hit && Math.random() < (seg.hitType === "retrograde" ? 0.55 : 0.25)) {
+            const a = Math.random() * Math.PI * 2;
+            const spd = 28 + Math.random() * 52;
+            spawnParticle(
+              seg.x2,
+              seg.y2,
+              Math.cos(a) * spd,
+              Math.sin(a) * spd,
+              1.1 + Math.random() * 1.2,
+              0.22 + Math.random() * 0.22,
+              seg.hitType === "retrograde" ? "rgba(255, 168, 72, 0.95)" : "rgba(255, 244, 196, 0.9)"
+            );
+          }
+        }
+
+        // Emit cool cyan warning shards when the crystal drifts near either beam edge
+        if (absPos > 0.65 && Math.random() < 0.55) {
+          const bx = WIDTH / 2;
+          const by = HEIGHT - 32;
+          const cxLocal = state.crystalPos * BEAM_HALF_LEN;
+          const wx = bx + Math.cos(state.beamAngle) * cxLocal;
+          const wy = by + Math.sin(state.beamAngle) * cxLocal - 6;
+          spawnParticle(
+            wx + (Math.random() - 0.5) * 10,
+            wy,
+            (Math.random() - 0.5) * 34,
+            -18 - Math.random() * 30,
+            1.4 + Math.random() * 1.5,
+            0.3 + Math.random() * 0.25,
+            "rgba(103, 232, 249, 0.95)"
+          );
+        }
+
+        // Update particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.life -= dt;
+          if (p.life <= 0) {
+            particles.splice(i, 1);
+          }
         }
       }
 
@@ -1878,6 +1943,22 @@
         ctx.restore();
       }
 
+      // Render fading dust motes, mirror/retrograde sparks, and cyan warning shards
+      function drawParticles(ctx) {
+        if (particles.length === 0) return;
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        for (const p of particles) {
+          const alpha = clamp(p.life / p.maxLife, 0, 1);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius * (0.45 + 0.55 * alpha), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Render frame to the 2D context
       function draw(ctx) {
         const cx = STAGE.cx;
@@ -1980,6 +2061,9 @@
 
         // Tilting balance beam & fragile cyan crystal payload
         drawBalanceBeam(ctx);
+
+        // Sunbeam dust motes, contact sparks, and cyan warning shards
+        drawParticles(ctx);
 
         // Compact top HUD bar and bottom control hint
         drawHud(ctx);
