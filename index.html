@@ -170,7 +170,9 @@
       // Global game state
       const state = {
         status: "running", // e.g., "title" | "running" | "paused" | "gameover"
+        level: 1,
         time: 0,
+        levelTime: 0,
         dt: 0,
         fps: 0,
         frame: 0,
@@ -197,68 +199,67 @@
       const STRESS_JERK_RATE = 42; // %/s multiplier for sharp angular acceleration
       const STRESS_RECOVER_RATE = 12; // %/s recovery inside sweet spot
 
-      // Epicycle arm data structure
-      const arms = [
-        {
-          id: 1,
-          orbitRadius: 76,
-          angle: -0.65,
-          mirrorTilt: 0.42,
-          targetTilt: 0.42,
-          length: 44,
-          retrograde: false,
-        },
-        {
-          id: 2,
-          orbitRadius: 124,
-          angle: 1.55,
-          mirrorTilt: -0.58,
-          targetTilt: -0.58,
-          length: 52,
-          retrograde: true,
-        },
-        {
-          id: 3,
-          orbitRadius: 172,
-          angle: 3.72,
-          mirrorTilt: 0.25,
-          targetTilt: 0.25,
-          length: 48,
-          retrograde: false,
-        },
-      ];
-
-      // Solar receivers positioned around the orrery perimeter
+      // Solar receiver tuning constants
       const RECEIVER_HIT_RADIUS = 26;
       const RECEIVER_ACCEPTANCE_COS = Math.cos(0.72); // ~41° half-angle acceptance cone
       const RECEIVER_CHARGE_RATE = 28; // Charge units per second per hitting beam
       const RECEIVER_DECAY_RATE = 4; // Gentle cooling when not illuminated
 
-      const receivers = [
-        { id: 1, angle: -Math.PI / 2, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
-        { id: 2, angle: Math.PI / 6, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
-        { id: 3, angle: (5 * Math.PI) / 6, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
-      ];
+      // Level definitions (Level 1: controlled tutorial room with no retrograde arms)
+      const LEVELS = {
+        1: {
+          name: "Calibration Atrium",
+          callout: "CLICK / TAB: Select Mirror  •  A / D or DRAG: Aim  •  Keep Crystal Centered",
+          arms: [
+            { id: 1, orbitRadius: 88, angle: -0.95, mirrorTilt: 0.35, targetTilt: 0.35, length: 44, retrograde: false },
+            { id: 2, orbitRadius: 138, angle: 2.35, mirrorTilt: -0.35, targetTilt: -0.35, length: 50, retrograde: false },
+          ],
+          receivers: [
+            { id: 1, angle: -Math.PI / 2, targetCharge: 80 },
+            { id: 2, angle: Math.PI / 2, targetCharge: 80 },
+          ],
+          retrogradeArms: [],
+        },
+      };
 
-      // Retrograde planetary arms sweeping periodically across the orrery
-      const retrogradeArms = [
-        {
-          id: 101,
-          orbitRadius: 98,
-          angle: 0.9,
-          speed: -0.42, // Counter-clockwise retrograde sweep
-          orbRadius: 13,
-          hitCooldown: 0,
-        },
-        {
-          id: 102,
-          orbitRadius: 148,
-          angle: 3.9,
-          speed: -0.29,
-          orbRadius: 16,
-          hitCooldown: 0,
-        },
-      ];
+      // Active level entity arrays
+      const arms = [];
+      const receivers = [];
+      const retrogradeArms = [];
+
+      function loadLevel(levelNum) {
+        const def = LEVELS[levelNum] || LEVELS[1];
+        state.level = levelNum;
+        state.levelTime = 0;
+
+        arms.length = 0;
+        for (const a of def.arms) {
+          arms.push({ ...a });
+        }
+
+        receivers.length = 0;
+        for (const r of def.receivers) {
+          receivers.push({
+            id: r.id,
+            angle: r.angle,
+            charge: 0,
+            targetCharge: r.targetCharge,
+            active: false,
+            heat: 0,
+            overheat: 0,
+            overheatWarning: false,
+          });
+        }
+
+        retrogradeArms.length = 0;
+        for (const ra of def.retrogradeArms) {
+          retrogradeArms.push({ ...ra, hitCooldown: 0 });
+        }
+
+        state.selectedArmId = arms.length > 0 ? arms[0].id : null;
+      }
+
+      loadLevel(1);
 
       // Active input tracking for smooth tilt controls
       const input = {
@@ -416,13 +417,7 @@
         state.crystalStress = 0;
         state.solarReserve = 100;
         state.lossReason = "";
-        for (const r of receivers) {
-          r.charge = 0;
-          r.active = false;
-          r.heat = 0;
-          r.overheat = 0;
-          r.overheatWarning = false;
-        }
+        loadLevel(state.level);
       }
 
       // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
@@ -549,6 +544,7 @@
 
         ensureValidSelection();
         state.time += dt;
+        state.levelTime += dt;
 
         // Keyboard mirror tilt for the selected arm
         const selectedArm = arms.find((arm) => arm.id === state.selectedArmId);
@@ -1802,6 +1798,30 @@
 
         // Tilting balance beam & fragile cyan crystal payload
         drawBalanceBeam(ctx);
+
+        // Brief, non-intrusive tutorial callout during the first ~7 seconds of a level
+        const levelDef = LEVELS[state.level];
+        if (levelDef && levelDef.callout && state.status === "running" && state.levelTime < 7.5) {
+          const fadeIn = clamp(state.levelTime / 0.5, 0, 1);
+          const fadeOut = clamp((7.5 - state.levelTime) / 1.5, 0, 1);
+          const alpha = Math.min(fadeIn, fadeOut) * 0.85;
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = "rgba(10, 16, 28, 0.72)";
+          ctx.strokeStyle = "rgba(218, 178, 108, 0.35)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(STAGE.cx - 260, 26, 520, 26, 13);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "rgba(232, 238, 248, 0.92)";
+          ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(levelDef.callout, STAGE.cx, 39);
+          ctx.restore();
+        }
 
         // Fracture / loss state overlay
         if (state.status === "gameover") {
