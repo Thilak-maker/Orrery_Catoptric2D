@@ -205,11 +205,12 @@
       const RECEIVER_CHARGE_RATE = 28; // Charge units per second per hitting beam
       const RECEIVER_DECAY_RATE = 4; // Gentle cooling when not illuminated
 
-      // Level definitions (Level 1: controlled tutorial room with no retrograde arms)
+      // Level definitions (Level 1: controlled tutorial room; Level 2: high-pressure finale)
       const LEVELS = {
         1: {
           name: "Calibration Atrium",
           callout: "CLICK / TAB: Select Mirror  •  A / D or DRAG: Aim  •  Keep Crystal Centered",
+          torqueScale: 1.0,
           arms: [
             { id: 1, orbitRadius: 88, angle: -0.95, mirrorTilt: 0.35, targetTilt: 0.35, length: 44, retrograde: false },
             { id: 2, orbitRadius: 138, angle: 2.35, mirrorTilt: -0.35, targetTilt: -0.35, length: 50, retrograde: false },
@@ -219,6 +220,25 @@
             { id: 2, angle: Math.PI / 2, targetCharge: 80 },
           ],
           retrogradeArms: [],
+        },
+        2: {
+          name: "Heliocentric Finale",
+          callout: "LEVEL 2  •  Watch Retrograde Sweeps & Balance All 3 Receivers",
+          torqueScale: 1.45,
+          arms: [
+            { id: 1, orbitRadius: 76, angle: -0.65, mirrorTilt: 0.42, targetTilt: 0.42, length: 44, retrograde: false },
+            { id: 2, orbitRadius: 124, angle: 1.55, mirrorTilt: -0.58, targetTilt: -0.58, length: 52, retrograde: true },
+            { id: 3, orbitRadius: 172, angle: 3.72, mirrorTilt: 0.25, targetTilt: 0.25, length: 48, retrograde: false },
+          ],
+          receivers: [
+            { id: 1, angle: -Math.PI / 2, targetCharge: 100 },
+            { id: 2, angle: Math.PI / 6, targetCharge: 100 },
+            { id: 3, angle: (5 * Math.PI) / 6, targetCharge: 100 },
+          ],
+          retrogradeArms: [
+            { id: 101, orbitRadius: 98, angle: 0.9, speed: -0.46, orbRadius: 13 },
+            { id: 102, orbitRadius: 148, angle: 3.9, speed: -0.32, orbRadius: 16 },
+          ],
         },
       };
 
@@ -420,8 +440,30 @@
         loadLevel(state.level);
       }
 
+      // Advance to the next stage (Level 1 -> Level 2)
+      function advanceToNextStage() {
+        if (state.status !== "stageclear") return;
+        const nextLevel = state.level + 1;
+        if (LEVELS[nextLevel]) {
+          state.status = "running";
+          state.beamAngle = 0;
+          state.angularVel = 0;
+          state.crystalPos = 0;
+          state.crystalVel = 0;
+          state.crystalStress = 0;
+          state.solarReserve = 100;
+          state.lossReason = "";
+          loadLevel(nextLevel);
+        }
+      }
+
       // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
       window.addEventListener("keydown", (event) => {
+        if (state.status === "stageclear" && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          advanceToNextStage();
+          return;
+        }
         if (event.key === "r" || event.key === "R") {
           resetSimulation();
           return;
