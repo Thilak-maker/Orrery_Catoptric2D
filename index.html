@@ -169,7 +169,7 @@
 
       // Global game state
       const state = {
-        status: "running", // e.g., "title" | "running" | "paused" | "gameover"
+        status: "title", // "title" | "running" | "won" | "lost"
         level: 1,
         time: 0,
         levelTime: 0,
@@ -478,8 +478,22 @@
         }
       }
 
-      // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
+      // Play button hitbox for the title overlay
+      const PLAY_BTN = {
+        x: STAGE.cx - 86,
+        y: STAGE.cy + 36,
+        w: 172,
+        h: 42,
+      };
+
+      // Keyboard selection & tilt controls: Enter/Space start, Tab / E cycle, 1-9 direct, A/D & Arrows tilt, R reset
       window.addEventListener("keydown", (event) => {
+        if (state.status === "title" && (event.key === "Enter" || event.key === " ")) {
+          event.preventDefault();
+          state.status = "running";
+          state.levelTime = 0;
+          return;
+        }
         if (state.status === "won" && LEVELS[state.level + 1] && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           advanceToNextStage();
@@ -528,8 +542,21 @@
         input.draggingArmId = null;
       });
 
-      // Mouse click selection & drag aiming on mirror heads (or advance on won)
+      // Mouse click selection & drag aiming on mirror heads (or start on title / advance on won)
       canvas.addEventListener("pointerdown", (event) => {
+        if (state.status === "title") {
+          const pt = getCanvasPoint(event);
+          if (
+            pt.x >= PLAY_BTN.x &&
+            pt.x <= PLAY_BTN.x + PLAY_BTN.w &&
+            pt.y >= PLAY_BTN.y &&
+            pt.y <= PLAY_BTN.y + PLAY_BTN.h
+          ) {
+            state.status = "running";
+            state.levelTime = 0;
+          }
+          return;
+        }
         if (state.status === "won" && LEVELS[state.level + 1]) {
           advanceToNextStage();
           return;
@@ -1956,8 +1983,43 @@
           ctx.restore();
         }
 
-        // Calibration Won / Stage Progression / Fracture overlays
-        if (state.status === "won" && LEVELS[state.level + 1]) {
+        // Title overlay / Calibration Won / Stage Progression / Fracture overlays
+        if (state.status === "title") {
+          ctx.save();
+          ctx.fillStyle = "rgba(8, 12, 22, 0.54)";
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#ffe6a8";
+          ctx.font = 'bold 34px Georgia, "Times New Roman", serif';
+          ctx.fillText("Orrery Catoptric", STAGE.cx, STAGE.cy - 34);
+
+          ctx.fillStyle = "rgba(224, 234, 246, 0.86)";
+          ctx.font = '13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+          ctx.fillText(
+            "Align the brass mirrors to charge every solar receiver while keeping the crystal balanced.",
+            STAGE.cx,
+            STAGE.cy + 4
+          );
+
+          // Prominent PLAY button
+          const btnGrad = ctx.createLinearGradient(0, PLAY_BTN.y, 0, PLAY_BTN.y + PLAY_BTN.h);
+          btnGrad.addColorStop(0, "#e6be72");
+          btnGrad.addColorStop(1, "#a87932");
+          ctx.fillStyle = btnGrad;
+          ctx.strokeStyle = "#fff1c6";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(PLAY_BTN.x, PLAY_BTN.y, PLAY_BTN.w, PLAY_BTN.h, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "#101622";
+          ctx.font = 'bold 15px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("PLAY", STAGE.cx, PLAY_BTN.y + PLAY_BTN.h / 2 + 1);
+          ctx.restore();
+        } else if (state.status === "won" && LEVELS[state.level + 1]) {
           ctx.save();
           ctx.fillStyle = "rgba(8, 12, 22, 0.72)";
           ctx.fillRect(0, 0, WIDTH, HEIGHT);
