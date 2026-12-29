@@ -309,6 +309,103 @@
         };
       }
 
+      // Web Audio API Orrery Synthesizer
+      const audio = {
+        ctx: null,
+        lastTiltSound: 0,
+      };
+
+      function initAudio() {
+        if (!audio.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          audio.ctx = new AudioCtx();
+        }
+        if (audio.ctx.state === "suspended") {
+          audio.ctx.resume().catch(() => {});
+        }
+      }
+
+      // Warm harmonic brass/chime tone shifting pitch gently with mirror tilt
+      function playTiltChime(tiltValue) {
+        if (!audio.ctx || audio.ctx.state !== "running") return;
+        const now = audio.ctx.currentTime;
+        if (now - audio.lastTiltSound < 0.09) return;
+        audio.lastTiltSound = now;
+
+        const baseFreq = 220 + ((tiltValue - MIN_TILT) / (MAX_TILT - MIN_TILT)) * 220;
+        const osc = audio.ctx.createOscillator();
+        const over = audio.ctx.createOscillator();
+        const gain = audio.ctx.createGain();
+
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(baseFreq, now);
+        over.type = "sine";
+        over.frequency.setValueAtTime(baseFreq * 2.003, now);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.032, now + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+        osc.connect(gain);
+        over.connect(gain);
+        gain.connect(audio.ctx.destination);
+
+        osc.start(now);
+        over.start(now);
+        osc.stop(now + 0.19);
+        over.stop(now + 0.19);
+      }
+
+      // Resonant crystalline ping when a receiver reaches full lock
+      function playReceiverPing() {
+        if (!audio.ctx || audio.ctx.state !== "running") return;
+        const now = audio.ctx.currentTime;
+        const freqs = [880, 1318.5, 1760];
+        freqs.forEach((freq, idx) => {
+          const osc = audio.ctx.createOscillator();
+          const gain = audio.ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.exponentialRampToValueAtTime(0.045 / (idx + 1), now + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+          osc.connect(gain);
+          gain.connect(audio.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.68);
+        });
+      }
+
+      // Low metallic clank on retrograde beam interruption
+      function playBeamClank() {
+        if (!audio.ctx || audio.ctx.state !== "running") return;
+        const now = audio.ctx.currentTime;
+        const osc = audio.ctx.createOscillator();
+        const gain = audio.ctx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(118, now);
+        osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+
+        const filter = audio.ctx.createBiquadFilter();
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(360, now);
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(audio.ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.24);
+      }
+
+      window.addEventListener("pointerdown", initAudio, { passive: true });
+      window.addEventListener("keydown", initAudio, { passive: true });
+
       // Reset simulation state cleanly on R key after fracture/loss
       function resetSimulation() {
         state.status = "running";
@@ -463,6 +560,7 @@
               MIN_TILT,
               MAX_TILT
             );
+            playTiltChime(selectedArm.targetTilt);
           }
         }
 
@@ -505,6 +603,7 @@
             const side = seg.x2 >= STAGE.cx ? 1 : -1;
             state.angularVel += side * 0.16;
             ra.hitCooldown = 0.45;
+            playBeamClank();
           }
         }
         for (const r of receivers) {
@@ -532,8 +631,12 @@
 
           r.active = hits > 0;
           if (r.active) {
+            const wasFull = r.charge >= r.targetCharge;
             r.charge = Math.min(r.targetCharge, r.charge + RECEIVER_CHARGE_RATE * hits * dt);
             r.heat = Math.min(1, r.heat + 2.4 * dt);
+            if (!wasFull && r.charge >= r.targetCharge) {
+              playReceiverPing();
+            }
           } else {
             r.charge = Math.max(0, r.charge - RECEIVER_DECAY_RATE * dt);
             r.heat = Math.max(0, r.heat - 1.4 * dt);
