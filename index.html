@@ -132,6 +132,21 @@
       const WIDTH = canvas.width;
       const HEIGHT = canvas.height;
       const MAX_DT = 0.05; // Clamp deltaTime to 50ms to prevent huge jumps
+      const MIN_TILT = -1.35;
+      const MAX_TILT = 1.35;
+      const TILT_SPEED = 2.2; // Radians per second for keyboard aiming
+      const TILT_LERP = 18; // Smooth interpolation responsiveness
+
+      function clamp(value, min, max) {
+        return Math.min(Math.max(value, min), max);
+      }
+
+      function normalizeAngle(angle) {
+        let a = angle;
+        while (a > Math.PI) a -= Math.PI * 2;
+        while (a < -Math.PI) a += Math.PI * 2;
+        return a;
+      }
 
       // Reserved UI frame margins (for vertical energy gauges & bottom balance meters)
       const FRAME = {
@@ -166,6 +181,7 @@
           orbitRadius: 76,
           angle: -0.65,
           mirrorTilt: 0.42,
+          targetTilt: 0.42,
           length: 44,
           retrograde: false,
         },
@@ -174,6 +190,7 @@
           orbitRadius: 124,
           angle: 1.55,
           mirrorTilt: -0.58,
+          targetTilt: -0.58,
           length: 52,
           retrograde: true,
         },
@@ -182,10 +199,20 @@
           orbitRadius: 172,
           angle: 3.72,
           mirrorTilt: 0.25,
+          targetTilt: 0.25,
           length: 48,
           retrograde: false,
         },
       ];
+
+      // Active input tracking for smooth tilt controls
+      const input = {
+        tiltLeft: false,
+        tiltRight: false,
+        draggingArmId: null,
+        pointerX: 0,
+        pointerY: 0,
+      };
 
       // Compute shared pivot and mirror head coordinates for an arm
       function getArmGeometry(arm) {
@@ -218,8 +245,25 @@
         state.selectedArmId = arms[nextIndex].id;
       }
 
-      // Keyboard selection: Tab (Shift+Tab backwards), E (cycle forward), or 1-9 direct select
+      // Convert client pointer event to logical 960x540 canvas coordinates
+      function getCanvasPoint(event) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: (event.clientX - rect.left) * (WIDTH / rect.width),
+          y: (event.clientY - rect.top) * (HEIGHT / rect.height),
+        };
+      }
+
+      // Keyboard selection & tilt controls: Tab / E cycle, 1-9 direct, A/D & Arrows tilt
       window.addEventListener("keydown", (event) => {
+        if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
+          input.tiltLeft = true;
+          return;
+        }
+        if (event.key === "d" || event.key === "D" || event.key === "ArrowRight") {
+          input.tiltRight = true;
+          return;
+        }
         if (event.key === "Tab") {
           event.preventDefault();
           cycleSelectedArm(event.shiftKey ? -1 : 1);
@@ -236,21 +280,34 @@
         }
       });
 
-      // Mouse click selection on mirror heads (responsive canvas coordinate mapping)
+      window.addEventListener("keyup", (event) => {
+        if (event.key === "a" || event.key === "A" || event.key === "ArrowLeft") {
+          input.tiltLeft = false;
+        }
+        if (event.key === "d" || event.key === "D" || event.key === "ArrowRight") {
+          input.tiltRight = false;
+        }
+      });
+
+      window.addEventListener("blur", () => {
+        input.tiltLeft = false;
+        input.tiltRight = false;
+        input.draggingArmId = null;
+      });
+
+      // Mouse click selection & drag aiming on mirror heads
       canvas.addEventListener("pointerdown", (event) => {
         if (arms.length === 0) return;
-        const rect = canvas.getBoundingClientRect();
-        const scaleX = WIDTH / rect.width;
-        const scaleY = HEIGHT / rect.height;
-        const mx = (event.clientX - rect.left) * scaleX;
-        const my = (event.clientY - rect.top) * scaleY;
+        const pt = getCanvasPoint(event);
+        input.pointerX = pt.x;
+        input.pointerY = pt.y;
 
         let closestArm = null;
         let closestDist = 30; // Generous click hit radius around each mirror head
 
         for (const arm of arms) {
           const { headX, headY } = getArmGeometry(arm);
-          const dist = Math.hypot(mx - headX, my - headY);
+          const dist = Math.hypot(pt.x - headX, pt.y - headY);
           if (dist <= closestDist) {
             closestDist = dist;
             closestArm = arm;
@@ -259,8 +316,23 @@
 
         if (closestArm) {
           state.selectedArmId = closestArm.id;
+          input.draggingArmId = closestArm.id;
+          canvas.setPointerCapture?.(event.pointerId);
         }
       });
+
+      canvas.addEventListener("pointermove", (event) => {
+        if (input.draggingArmId === null) return;
+        const pt = getCanvasPoint(event);
+        input.pointerX = pt.x;
+        input.pointerY = pt.y;
+      });
+
+      const endMirrorDrag = () => {
+        input.draggingArmId = null;
+      };
+      canvas.addEventListener("pointerup", endMirrorDrag);
+      canvas.addEventListener("pointercancel", endMirrorDrag);
 
       // Deterministic starfield speckles inside the observatory dome
       function createStars(count) {
@@ -302,6 +374,39 @@
 
         ensureValidSelection();
         state.time += dt;
+
+        // Keyboard mirror tilt for the selected arm
+        const selectedArm = arms.find((arm) => arm.id === state.selectedArmId);
+        if (selectedArm) {
+          const tiltDir = (input.tiltRight ? 1 : 0) - (input.tiltLeft ? 1 : 0);
+          if (tiltDir !== 0) {
+            selectedArm.targetTilt = clamp(
+              selectedArm.targetTilt + tiltDir * TILT_SPEED * dt,
+              MIN_TILT,
+              MAX_TILT
+            );
+          }
+        }
+
+        // Continuous pointer drag aiming
+        if (input.draggingArmId !== null) {
+          const dragArm = arms.find((arm) => arm.id === input.draggingArmId);
+          if (dragArm) {
+            const { armDir, headX, headY } = getArmGeometry(dragArm);
+            const aimAngle = Math.atan2(input.pointerY - headY, input.pointerX - headX);
+            dragArm.targetTilt = clamp(
+              normalizeAngle(aimAngle - armDir),
+              MIN_TILT,
+              MAX_TILT
+            );
+          }
+        }
+
+        // Smoothly interpolate mirrorTilt toward targetTilt
+        const blend = 1 - Math.exp(-TILT_LERP * dt);
+        for (const arm of arms) {
+          arm.mirrorTilt += (arm.targetTilt - arm.mirrorTilt) * blend;
+        }
       }
 
       // Draw an engraved brass gear with teeth and spoked cutout
