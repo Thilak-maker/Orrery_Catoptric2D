@@ -1182,16 +1182,39 @@
           ctx.lineTo(seg.x2, seg.y2);
           ctx.stroke();
 
-          // Reflection spark flare at mirror hit points
+          // Reflection spark flare at mirror hit points, or stronger spark burst at retrograde obstruction
           if (seg.hit) {
-            const flare = ctx.createRadialGradient(seg.x2, seg.y2, 0.5, seg.x2, seg.y2, 12);
-            flare.addColorStop(0, `rgba(255, 252, 224, ${0.95 * fade})`);
-            flare.addColorStop(0.4, `rgba(255, 206, 98, ${0.42 * fade})`);
-            flare.addColorStop(1, "rgba(255, 180, 60, 0)");
-            ctx.fillStyle = flare;
-            ctx.beginPath();
-            ctx.arc(seg.x2, seg.y2, 12, 0, Math.PI * 2);
-            ctx.fill();
+            if (seg.hitType === "retrograde") {
+              const burstR = 16 + Math.sin(state.time * 28 + seg.hitId) * 3;
+              const burst = ctx.createRadialGradient(seg.x2, seg.y2, 0.5, seg.x2, seg.y2, burstR);
+              burst.addColorStop(0, "rgba(255, 248, 220, 1)");
+              burst.addColorStop(0.35, "rgba(255, 166, 62, 0.72)");
+              burst.addColorStop(1, "rgba(220, 96, 32, 0)");
+              ctx.fillStyle = burst;
+              ctx.beginPath();
+              ctx.arc(seg.x2, seg.y2, burstR, 0, Math.PI * 2);
+              ctx.fill();
+
+              // Crisp radiating spark ticks
+              ctx.strokeStyle = "rgba(255, 220, 130, 0.9)";
+              ctx.lineWidth = 1.2;
+              for (let i = 0; i < 6; i++) {
+                const a = state.time * 7 + (i * Math.PI) / 3;
+                ctx.beginPath();
+                ctx.moveTo(seg.x2 + Math.cos(a) * 4, seg.y2 + Math.sin(a) * 4);
+                ctx.lineTo(seg.x2 + Math.cos(a) * (10 + (i % 2) * 5), seg.y2 + Math.sin(a) * (10 + (i % 2) * 5));
+                ctx.stroke();
+              }
+            } else {
+              const flare = ctx.createRadialGradient(seg.x2, seg.y2, 0.5, seg.x2, seg.y2, 12);
+              flare.addColorStop(0, `rgba(255, 252, 224, ${0.95 * fade})`);
+              flare.addColorStop(0.4, `rgba(255, 206, 98, ${0.42 * fade})`);
+              flare.addColorStop(1, "rgba(255, 180, 60, 0)");
+              ctx.fillStyle = flare;
+              ctx.beginPath();
+              ctx.arc(seg.x2, seg.y2, 12, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
         }
 
@@ -1282,16 +1305,18 @@
         }
       }
 
-      // Draw retrograde planetary arms sweeping across the orrery
+      // Draw retrograde planetary arms with telegraph ghost arcs, astrolabe ticks, and heat shimmer
       function drawRetrogradeArms(ctx, cx, cy) {
         for (const ra of retrogradeArms) {
           const px = cx + Math.cos(ra.angle) * ra.orbitRadius;
           const py = cy + Math.sin(ra.angle) * ra.orbitRadius;
+          const isBlocking = ra.hitCooldown > 0.1;
+          const dir = Math.sign(ra.speed) || -1;
 
           ctx.save();
 
-          // Faint dashed retrograde orbit track
-          ctx.strokeStyle = "rgba(130, 152, 224, 0.14)";
+          // Faint dashed full orbit track
+          ctx.strokeStyle = "rgba(130, 152, 224, 0.12)";
           ctx.lineWidth = 1;
           ctx.setLineDash([4, 6]);
           ctx.beginPath();
@@ -1299,30 +1324,77 @@
           ctx.stroke();
           ctx.setLineDash([]);
 
-          // Dark bronze/indigo radial sweep strut
-          ctx.strokeStyle = "rgba(116, 130, 178, 0.45)";
-          ctx.lineWidth = 3;
+          // Telegraph orbital ghost arc ahead of the arm
+          const arcSpan = 0.95;
+          const startA = dir < 0 ? ra.angle - arcSpan : ra.angle;
+          const endA = dir < 0 ? ra.angle : ra.angle + arcSpan;
+          ctx.strokeStyle = isBlocking
+            ? "rgba(255, 168, 72, 0.45)"
+            : "rgba(176, 198, 255, 0.28)";
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, ra.orbitRadius, startA, endA);
+          ctx.stroke();
+
+          // Ticking astrolabe markers along the telegraph arc
+          const ticks = 6;
+          for (let i = 1; i <= ticks; i++) {
+            const ta = ra.angle + dir * (i / ticks) * arcSpan;
+            const pulse = 0.35 + 0.65 * Math.max(0, Math.sin(state.time * 5 - i * 0.7));
+            ctx.strokeStyle = isBlocking
+              ? `rgba(255, 192, 102, ${0.75 * pulse})`
+              : `rgba(186, 208, 255, ${0.55 * pulse})`;
+            ctx.lineWidth = 1.2;
+            const rIn = ra.orbitRadius - (i % 2 === 0 ? 6 : 4);
+            const rOut = ra.orbitRadius + (i % 2 === 0 ? 6 : 4);
+            ctx.beginPath();
+            ctx.moveTo(cx + Math.cos(ta) * rIn, cy + Math.sin(ta) * rIn);
+            ctx.lineTo(cx + Math.cos(ta) * rOut, cy + Math.sin(ta) * rOut);
+            ctx.stroke();
+          }
+
+          // Dark bronze/slate radial sweep strut
+          ctx.strokeStyle = isBlocking
+            ? "rgba(122, 74, 34, 0.92)"
+            : "rgba(86, 62, 42, 0.72)";
+          ctx.lineWidth = isBlocking ? 4 : 3;
           ctx.beginPath();
           ctx.moveTo(cx + Math.cos(ra.angle) * 24, cy + Math.sin(ra.angle) * 24);
           ctx.lineTo(px, py);
           ctx.stroke();
 
-          // Planetary orb body
+          // Subtle heat shimmer edge when blocking a sunbeam
+          if (isBlocking) {
+            const shimmerR = ra.orbRadius + 4 + Math.sin(state.time * 24 + ra.id) * 2;
+            ctx.strokeStyle = "rgba(255, 184, 86, 0.55)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(px, py, shimmerR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Dark bronze silhouette planetary orb
           const orb = ctx.createRadialGradient(
-            px - ra.orbRadius * 0.3,
-            py - ra.orbRadius * 0.3,
+            px - ra.orbRadius * 0.25,
+            py - ra.orbRadius * 0.25,
             1,
             px,
             py,
             ra.orbRadius
           );
-          orb.addColorStop(0, "#9ab0f0");
-          orb.addColorStop(0.55, "#434f82");
-          orb.addColorStop(1, "#181d34");
+          if (isBlocking) {
+            orb.addColorStop(0, "#7c512c");
+            orb.addColorStop(0.6, "#3a2414");
+            orb.addColorStop(1, "#180f09");
+          } else {
+            orb.addColorStop(0, "#6c5238");
+            orb.addColorStop(0.6, "#2c221b");
+            orb.addColorStop(1, "#141216");
+          }
 
           ctx.fillStyle = orb;
-          ctx.strokeStyle = ra.hitCooldown > 0.25 ? "#ffd97d" : "rgba(164, 184, 240, 0.55)";
-          ctx.lineWidth = ra.hitCooldown > 0.25 ? 2 : 1.2;
+          ctx.strokeStyle = isBlocking ? "#ffb85c" : "rgba(196, 152, 98, 0.55)";
+          ctx.lineWidth = isBlocking ? 2 : 1.2;
           ctx.beginPath();
           ctx.arc(px, py, ra.orbRadius, 0, Math.PI * 2);
           ctx.fill();
