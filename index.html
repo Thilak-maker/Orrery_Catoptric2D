@@ -180,6 +180,7 @@
         crystalPos: 0, // Normalized along beam [-1, 1]
         crystalVel: 0,
         crystalStress: 0, // 0 to 100%
+        solarReserve: 100, // 0 to 100% focus energy
         lossReason: "",
       };
 
@@ -234,9 +235,9 @@
       const RECEIVER_DECAY_RATE = 4; // Gentle cooling when not illuminated
 
       const receivers = [
-        { id: 1, angle: -Math.PI / 2, charge: 0, targetCharge: 100, active: false, heat: 0 },
-        { id: 2, angle: Math.PI / 6, charge: 0, targetCharge: 100, active: false, heat: 0 },
-        { id: 3, angle: (5 * Math.PI) / 6, charge: 0, targetCharge: 100, active: false, heat: 0 },
+        { id: 1, angle: -Math.PI / 2, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
+        { id: 2, angle: Math.PI / 6, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
+        { id: 3, angle: (5 * Math.PI) / 6, charge: 0, targetCharge: 100, active: false, heat: 0, overheat: 0, overheatWarning: false },
       ];
 
       // Retrograde planetary arms sweeping periodically across the orrery
@@ -316,11 +317,14 @@
         state.crystalPos = 0;
         state.crystalVel = 0;
         state.crystalStress = 0;
+        state.solarReserve = 100;
         state.lossReason = "";
         for (const r of receivers) {
           r.charge = 0;
           r.active = false;
           r.heat = 0;
+          r.overheat = 0;
+          r.overheatWarning = false;
         }
       }
 
@@ -536,6 +540,28 @@
           }
         }
 
+        // Track overheating if a single receiver is blasted continuously without balancing others
+        const activeCount = receivers.filter((r) => r.active).length;
+        for (const r of receivers) {
+          if (r.active && activeCount === 1) {
+            r.overheat = Math.min(1, r.overheat + 0.34 * dt);
+          } else if (r.active) {
+            r.overheat = Math.max(0, r.overheat - 0.1 * dt);
+          } else {
+            r.overheat = Math.max(0, r.overheat - 0.45 * dt);
+          }
+          r.overheatWarning = r.overheat >= 0.65;
+        }
+
+        // Track solarReserve: drain when mirrors are overdriven, recharge from steady receiver hits
+        let overdriven = 0;
+        for (const arm of arms) {
+          if (Math.abs(arm.mirrorTilt) > 1.05) overdriven += 1;
+        }
+        const reserveDrain = overdriven * 4.5 + (input.tiltLeft || input.tiltRight ? 2.5 : 0);
+        const reserveGain = activeCount * 5.2;
+        state.solarReserve = clamp(state.solarReserve + (reserveGain - reserveDrain) * dt, 0, 100);
+
         // Balance beam torque from asymmetric mirror reflection, receiver hits, and crystal gravity
         let reflectionTorque = 0;
         for (const arm of arms) {
@@ -738,6 +764,30 @@
         ctx.textAlign = "center";
         ctx.fillText("STRESS", lp.x + lp.w / 2, lp.y + 15);
         ctx.fillText(`${Math.round(state.crystalStress)}%`, lp.x + lp.w / 2, lp.y + lp.h - 9);
+
+        // Right bezel live solarReserve gauge
+        const rp = sidePanels[1];
+        const rTrackX = rp.x + 15;
+        const rTrackY = rp.y + 27;
+        const rTrackW = rp.w - 30;
+        const rTrackH = rp.h - 54;
+        const reserveRatio = clamp(state.solarReserve / 100, 0, 1);
+        const rFillH = rTrackH * reserveRatio;
+
+        if (rFillH > 0.5) {
+          const rGrad = ctx.createLinearGradient(0, rTrackY + rTrackH, 0, rTrackY);
+          rGrad.addColorStop(0, "#b45309");
+          rGrad.addColorStop(0.55, "#f59e0b");
+          rGrad.addColorStop(1, "#fde68a");
+          ctx.fillStyle = rGrad;
+          ctx.beginPath();
+          ctx.roundRect(rTrackX, rTrackY + (rTrackH - rFillH), rTrackW, rFillH, 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = "rgba(210, 224, 240, 0.58)";
+        ctx.fillText("RESERVE", rp.x + rp.w / 2, rp.y + 15);
+        ctx.fillText(`${Math.round(state.solarReserve)}%`, rp.x + rp.w / 2, rp.y + rp.h - 9);
 
         // Bottom balance meter tray
         const tray = { x: 14, y: HEIGHT - 50, w: WIDTH - 28, h: 36 };
@@ -1300,6 +1350,22 @@
           ctx.beginPath();
           ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
           ctx.fill();
+
+          // Overheating warning indicator if a single receiver is blasted continuously
+          if (r.overheatWarning) {
+            const blink = 0.55 + 0.45 * Math.sin(state.time * 12);
+            ctx.strokeStyle = `rgba(255, 92, 64, ${blink})`;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(0, 0, 24, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.fillStyle = `rgba(255, 112, 82, ${blink})`;
+            ctx.font = 'bold 11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText("!", 0, -29);
+          }
 
           ctx.restore();
         }
