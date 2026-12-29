@@ -132,6 +132,9 @@
       const WIDTH = canvas.width;
       const HEIGHT = canvas.height;
       const MAX_DT = 0.05; // Clamp deltaTime to 50ms to prevent huge jumps
+      const DOME_RADIUS = 216;
+      const MAX_BOUNCES = 5;
+      const MIRROR_HALF_WIDTH = 15;
       const MIN_TILT = -1.35;
       const MAX_TILT = 1.35;
       const TILT_SPEED = 2.2; // Radians per second for keyboard aiming
@@ -764,6 +767,184 @@
         ctx.restore();
       }
 
+      // Ray-segment intersection: returns distance t along ray or null
+      function intersectRaySegment(ox, oy, dx, dy, x1, y1, x2, y2) {
+        const vx = x2 - x1;
+        const vy = y2 - y1;
+        const denom = dx * vy - dy * vx;
+        if (Math.abs(denom) < 1e-6) return null;
+
+        const wx = x1 - ox;
+        const wy = y1 - oy;
+        const t = (wx * vy - wy * vx) / denom;
+        const u = (wx * dy - wy * dx) / denom;
+
+        if (t > 1.0 && u >= 0 && u <= 1) {
+          return t;
+        }
+        return null;
+      }
+
+      // Ray-circle intersection centered at (cx, cy) with radius r
+      function intersectRayCircle(ox, oy, dx, dy, cx, cy, r) {
+        const fx = ox - cx;
+        const fy = oy - cy;
+        const b = 2 * (fx * dx + fy * dy);
+        const c = fx * fx + fy * fy - r * r;
+        const disc = b * b - 4 * c;
+        if (disc < 0) return r;
+        const t = (-b + Math.sqrt(disc)) * 0.5;
+        return t > 0 ? t : r;
+      }
+
+      // Deterministic 2D raycaster emitting from central sun toward active mirrors
+      function traceSunbeams(cx, cy) {
+        const segments = [];
+        const mirrors = arms.map((arm) => {
+          const { armDir, headX, headY } = getArmGeometry(arm);
+          const theta = armDir + arm.mirrorTilt;
+          const nx = Math.cos(theta);
+          const ny = Math.sin(theta);
+          const tx = -ny;
+          const ty = nx;
+          return {
+            id: arm.id,
+            x1: headX - tx * MIRROR_HALF_WIDTH,
+            y1: headY - ty * MIRROR_HALF_WIDTH,
+            x2: headX + tx * MIRROR_HALF_WIDTH,
+            y2: headY + ty * MIRROR_HALF_WIDTH,
+            nx,
+            ny,
+          };
+        });
+
+        for (const targetArm of arms) {
+          const { headX, headY } = getArmGeometry(targetArm);
+          let ox = cx;
+          let oy = cy;
+          let dx = headX - cx;
+          let dy = headY - cy;
+          const len = Math.hypot(dx, dy);
+          if (len < 1e-4) continue;
+          dx /= len;
+          dy /= len;
+
+          let lastMirrorId = null;
+
+          for (let bounce = 0; bounce < MAX_BOUNCES; bounce++) {
+            let bestT = Infinity;
+            let hitMirror = null;
+
+            for (const m of mirrors) {
+              if (m.id === lastMirrorId) continue;
+              const t = intersectRaySegment(ox, oy, dx, dy, m.x1, m.y1, m.x2, m.y2);
+              if (t !== null && t < bestT) {
+                bestT = t;
+                hitMirror = m;
+              }
+            }
+
+            if (!hitMirror) {
+              const domeT = intersectRayCircle(ox, oy, dx, dy, cx, cy, DOME_RADIUS - 2);
+              segments.push({
+                x1: ox,
+                y1: oy,
+                x2: ox + dx * domeT,
+                y2: oy + dy * domeT,
+                bounce,
+                hit: false,
+              });
+              break;
+            }
+
+            const hx = ox + dx * bestT;
+            const hy = oy + dy * bestT;
+            segments.push({
+              x1: ox,
+              y1: oy,
+              x2: hx,
+              y2: hy,
+              bounce,
+              hit: true,
+            });
+
+            // Reflect ray direction using mirror surface normal
+            let nx = hitMirror.nx;
+            let ny = hitMirror.ny;
+            let dot = dx * nx + dy * ny;
+            if (dot > 0) {
+              nx = -nx;
+              ny = -ny;
+              dot = -dot;
+            }
+
+            dx = dx - 2 * dot * nx;
+            dy = dy - 2 * dot * ny;
+            const rLen = Math.hypot(dx, dy) || 1;
+            dx /= rLen;
+            dy /= rLen;
+
+            ox = hx + dx * 0.5;
+            oy = hy + dy * 0.5;
+            lastMirrorId = hitMirror.id;
+          }
+        }
+
+        return segments;
+      }
+
+      // Draw layered golden sunbeams with glow and reflection flares
+      function drawSunbeams(ctx, cx, cy) {
+        const segments = traceSunbeams(cx, cy);
+        if (segments.length === 0) return;
+
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.lineCap = "round";
+
+        for (const seg of segments) {
+          const fade = Math.max(0.28, 1 - seg.bounce * 0.16);
+
+          // Outer soft amber glow
+          ctx.strokeStyle = `rgba(255, 178, 56, ${0.14 * fade})`;
+          ctx.lineWidth = 10;
+          ctx.beginPath();
+          ctx.moveTo(seg.x1, seg.y1);
+          ctx.lineTo(seg.x2, seg.y2);
+          ctx.stroke();
+
+          // Mid warm golden beam
+          ctx.strokeStyle = `rgba(255, 214, 108, ${0.38 * fade})`;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(seg.x1, seg.y1);
+          ctx.lineTo(seg.x2, seg.y2);
+          ctx.stroke();
+
+          // Crisp incandescent core
+          ctx.strokeStyle = `rgba(255, 248, 214, ${0.88 * fade})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(seg.x1, seg.y1);
+          ctx.lineTo(seg.x2, seg.y2);
+          ctx.stroke();
+
+          // Reflection spark flare at mirror hit points
+          if (seg.hit) {
+            const flare = ctx.createRadialGradient(seg.x2, seg.y2, 0.5, seg.x2, seg.y2, 12);
+            flare.addColorStop(0, `rgba(255, 252, 224, ${0.95 * fade})`);
+            flare.addColorStop(0.4, `rgba(255, 206, 98, ${0.42 * fade})`);
+            flare.addColorStop(1, "rgba(255, 180, 60, 0)");
+            ctx.fillStyle = flare;
+            ctx.beginPath();
+            ctx.arc(seg.x2, seg.y2, 12, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+
+        ctx.restore();
+      }
+
       // Draw glowing central sun core
       function drawSunCore(ctx, cx, cy, t) {
         const pulse = 1 + Math.sin(t * 2.1) * 0.04;
@@ -889,6 +1070,9 @@
         for (const arm of arms) {
           drawEpicycleArm(ctx, cx, cy, arm, arm.id === state.selectedArmId);
         }
+
+        // Layered 2D raycast golden sunbeams
+        drawSunbeams(ctx, cx, cy);
 
         // Glowing central sun core
         drawSunCore(ctx, cx, cy, state.time);
