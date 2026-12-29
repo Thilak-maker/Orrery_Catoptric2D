@@ -183,6 +183,9 @@
         crystalVel: 0,
         crystalStress: 0, // 0 to 100%
         solarReserve: 100, // 0 to 100% focus energy
+        screenShake: 0,
+        hitstopTimer: 0,
+        flashAlpha: 0,
         lossReason: "",
       };
 
@@ -463,6 +466,9 @@
         state.crystalVel = 0;
         state.crystalStress = 0;
         state.solarReserve = 100;
+        state.screenShake = 0;
+        state.hitstopTimer = 0;
+        state.flashAlpha = 0;
         state.lossReason = "";
         input.draggingArmId = null;
         input.tiltLeft = false;
@@ -653,6 +659,15 @@
           state.fps = state.fps === 0 ? instantFps : state.fps * 0.9 + instantFps * 0.1;
         }
 
+        // Decay screen shake & hitstop flash even on non-running states
+        state.screenShake = Math.max(0, state.screenShake - dt * 36);
+        state.flashAlpha = Math.max(0, state.flashAlpha - dt * 2.8);
+
+        if (state.hitstopTimer > 0) {
+          state.hitstopTimer = Math.max(0, state.hitstopTimer - dt);
+          return;
+        }
+
         if (state.status !== "running") return;
 
         ensureValidSelection();
@@ -712,6 +727,7 @@
             const side = seg.x2 >= STAGE.cx ? 1 : -1;
             state.angularVel += side * 0.16;
             ra.hitCooldown = 0.45;
+            state.screenShake = Math.max(state.screenShake, 4.5);
             playBeamClank();
           }
         }
@@ -766,6 +782,9 @@
           if (r.overheat >= 1.0) {
             state.status = "lost";
             state.lossReason = `Receiver ${r.id} Overheated`;
+            state.screenShake = 14;
+            state.hitstopTimer = 0.05;
+            state.flashAlpha = 0.42;
             return;
           }
         }
@@ -854,9 +873,15 @@
           state.crystalVel = 0;
           state.status = "lost";
           state.lossReason = "Crystal Fell Off Beam";
+          state.screenShake = 14;
+          state.hitstopTimer = 0.05;
+          state.flashAlpha = 0.45;
         } else if (state.crystalStress >= 100) {
           state.status = "lost";
           state.lossReason = "Crystal Fractured";
+          state.screenShake = 16;
+          state.hitstopTimer = 0.05;
+          state.flashAlpha = 0.5;
         }
 
         // Spawn golden dust motes along active sunbeams and sparks at contact points
@@ -1965,6 +1990,14 @@
         const cy = STAGE.cy;
         const domeR = 216;
 
+        // Apply decaying screen shake offset before rendering the scene
+        ctx.save();
+        if (state.screenShake > 0.1) {
+          const sx = (Math.random() - 0.5) * 2 * state.screenShake;
+          const sy = (Math.random() - 0.5) * 2 * state.screenShake;
+          ctx.translate(sx, sy);
+        }
+
         // Observatory wall backdrop (dark slate navy)
         const wall = ctx.createRadialGradient(cx, cy, 40, cx, cy, WIDTH * 0.68);
         wall.addColorStop(0, "#142033");
@@ -2198,6 +2231,16 @@
           ctx.fillStyle = "rgba(226, 232, 240, 0.88)";
           ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
           ctx.fillText("PRESS R TO RESTART", STAGE.cx, py + 106);
+          ctx.restore();
+        }
+
+        ctx.restore();
+
+        // Brief hitstop flash on critical errors
+        if (state.flashAlpha > 0.01) {
+          ctx.save();
+          ctx.fillStyle = `rgba(255, 224, 196, ${state.flashAlpha})`;
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
           ctx.restore();
         }
       }
