@@ -131,9 +131,23 @@
 
       const WIDTH = canvas.width;
       const HEIGHT = canvas.height;
-      const CENTER_X = WIDTH / 2;
-      const CENTER_Y = HEIGHT / 2;
       const MAX_DT = 0.05; // Clamp deltaTime to 50ms to prevent huge jumps
+
+      // Reserved UI frame margins (for vertical energy gauges & bottom balance meters)
+      const FRAME = {
+        left: 78,
+        right: 78,
+        top: 18,
+        bottom: 58,
+      };
+      const STAGE = {
+        x: FRAME.left,
+        y: FRAME.top,
+        w: WIDTH - FRAME.left - FRAME.right,
+        h: HEIGHT - FRAME.top - FRAME.bottom,
+        cx: FRAME.left + (WIDTH - FRAME.left - FRAME.right) / 2,
+        cy: FRAME.top + (HEIGHT - FRAME.top - FRAME.bottom) / 2,
+      };
 
       // Global game state
       const state = {
@@ -143,6 +157,32 @@
         fps: 0,
         frame: 0,
       };
+
+      // Deterministic starfield speckles inside the observatory dome
+      function createStars(count) {
+        let seed = 1194;
+        const rand = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        const stars = [];
+        for (let i = 0; i < count; i++) {
+          const angle = rand() * Math.PI * 2;
+          const dist = Math.sqrt(rand()) * 212;
+          stars.push({
+            x: STAGE.cx + Math.cos(angle) * dist,
+            y: STAGE.cy + Math.sin(angle) * dist,
+            r: 0.4 + rand() * 1.45,
+            alpha: 0.25 + rand() * 0.65,
+            phase: rand() * Math.PI * 2,
+            speed: 0.6 + rand() * 1.8,
+            tint: rand() > 0.72 ? "#ffe8b6" : rand() > 0.45 ? "#cfe2ff" : "#ffffff",
+          });
+        }
+        return stars;
+      }
+
+      const STARS = createStars(110);
 
       // Update simulation logic using delta time (seconds)
       function update(dt) {
@@ -159,66 +199,321 @@
         state.time += dt;
       }
 
-      // Render frame to the 2D context
-      function draw(ctx) {
-        // Dark slate navy canvas background
-        const bg = ctx.createRadialGradient(
-          CENTER_X,
-          CENTER_Y,
-          20,
-          CENTER_X,
-          CENTER_Y,
-          WIDTH * 0.62
-        );
-        bg.addColorStop(0, "#142033");
-        bg.addColorStop(0.6, "#0c1320");
-        bg.addColorStop(1, "#070b12");
-
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, WIDTH, HEIGHT);
-
-        // Subtle observatory calibration rings
+      // Draw an engraved brass gear with teeth and spoked cutout
+      function drawBrassGear(ctx, cx, cy, outerR, innerR, teeth, rotation, alpha) {
         ctx.save();
-        ctx.strokeStyle = "rgba(148, 178, 214, 0.08)";
-        ctx.lineWidth = 1;
+        ctx.translate(cx, cy);
+        ctx.rotate(rotation);
+        ctx.globalAlpha = alpha;
 
-        for (const radius of [90, 170, 250]) {
+        // Subtle drop shadow for depth
+        ctx.shadowColor = "rgba(0, 0, 0, 0.45)";
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 3;
+
+        // Gear body gradient
+        const grad = ctx.createRadialGradient(0, 0, innerR * 0.3, 0, 0, outerR);
+        grad.addColorStop(0, "#7c5b2b");
+        grad.addColorStop(0.55, "#b78c49");
+        grad.addColorStop(0.85, "#8d6832");
+        grad.addColorStop(1, "#5c421d");
+
+        const step = (Math.PI * 2) / teeth;
+        const toothDepth = (outerR - innerR) * 0.32;
+        const tipR = outerR;
+        const rootR = outerR - toothDepth;
+
+        ctx.beginPath();
+        for (let i = 0; i < teeth; i++) {
+          const a0 = i * step;
+          const a1 = a0 + step * 0.18;
+          const a2 = a0 + step * 0.36;
+          const a3 = a0 + step * 0.64;
+          const a4 = a0 + step * 0.82;
+          if (i === 0) ctx.moveTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
+          else ctx.lineTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
+          ctx.lineTo(Math.cos(a1) * tipR, Math.sin(a1) * tipR);
+          ctx.lineTo(Math.cos(a2) * tipR, Math.sin(a2) * tipR);
+          ctx.lineTo(Math.cos(a3) * rootR, Math.sin(a3) * rootR);
+          ctx.lineTo(Math.cos(a4) * rootR, Math.sin(a4) * rootR);
+        }
+        ctx.closePath();
+
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+
+        ctx.strokeStyle = "rgba(255, 224, 158, 0.28)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Inner engraved ring
+        ctx.beginPath();
+        ctx.arc(0, 0, rootR - 6, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(42, 28, 12, 0.55)";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        // Punch out center and spokes
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "rgba(10, 15, 25, 0.72)";
+        const spokes = 6;
+        const spokeStep = (Math.PI * 2) / spokes;
+        for (let i = 0; i < spokes; i++) {
+          const sa = i * spokeStep;
           ctx.beginPath();
-          ctx.arc(CENTER_X, CENTER_Y, radius, 0, Math.PI * 2);
+          ctx.arc(0, 0, rootR - 14, sa + 0.14, sa + spokeStep - 0.14);
+          ctx.arc(0, 0, innerR * 0.62, sa + spokeStep - 0.18, sa + 0.18, true);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = "rgba(232, 194, 122, 0.2)";
+          ctx.lineWidth = 0.8;
           ctx.stroke();
         }
 
-        // Faint crosshair axes
+        // Hub cap
         ctx.beginPath();
-        ctx.moveTo(CENTER_X, 0);
-        ctx.lineTo(CENTER_X, HEIGHT);
-        ctx.moveTo(0, CENTER_Y);
-        ctx.lineTo(WIDTH, CENTER_Y);
+        ctx.arc(0, 0, innerR * 0.42, 0, Math.PI * 2);
+        ctx.fillStyle = "#9c7438";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 224, 158, 0.35)";
+        ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Subtle orbiting marker to verify the core loop & deltaTime
-        const angle = state.time * 0.65;
-        const orbX = CENTER_X + Math.cos(angle) * 170;
-        const orbY = CENTER_Y + Math.sin(angle) * 170;
+        ctx.restore();
+      }
 
-        ctx.fillStyle = "rgba(168, 206, 255, 0.85)";
+      // Draw reserved side/bottom observatory instrument bezels
+      function drawInstrumentMargins(ctx) {
+        ctx.save();
+
+        // Left & right vertical energy gauge slots
+        const sidePanels = [
+          { x: 14, y: 18, w: 50, h: HEIGHT - 84 },
+          { x: WIDTH - 64, y: 18, w: 50, h: HEIGHT - 84 },
+        ];
+        for (const p of sidePanels) {
+          ctx.fillStyle = "rgba(7, 11, 19, 0.72)";
+          ctx.strokeStyle = "rgba(184, 146, 84, 0.26)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(p.x, p.y, p.w, p.h, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          // Recessed inner channel
+          ctx.strokeStyle = "rgba(130, 162, 200, 0.1)";
+          ctx.beginPath();
+          ctx.roundRect(p.x + 12, p.y + 24, p.w - 24, p.h - 48, 3);
+          ctx.stroke();
+        }
+
+        // Bottom balance meter tray
+        const tray = { x: 14, y: HEIGHT - 50, w: WIDTH - 28, h: 36 };
+        ctx.fillStyle = "rgba(7, 11, 19, 0.76)";
+        ctx.strokeStyle = "rgba(184, 146, 84, 0.28)";
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(orbX, orbY, 3.5, 0, Math.PI * 2);
+        ctx.roundRect(tray.x, tray.y, tray.w, tray.h, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Center notch for future balance meter
+        ctx.strokeStyle = "rgba(218, 178, 108, 0.35)";
+        ctx.beginPath();
+        ctx.moveTo(WIDTH / 2, tray.y + 7);
+        ctx.lineTo(WIDTH / 2, tray.y + tray.h - 7);
+        ctx.stroke();
+
+        // Faint horizontal scale track
+        ctx.strokeStyle = "rgba(130, 162, 200, 0.12)";
+        ctx.beginPath();
+        ctx.moveTo(WIDTH / 2 - 220, tray.y + tray.h / 2);
+        ctx.lineTo(WIDTH / 2 + 220, tray.y + tray.h / 2);
+        ctx.stroke();
+
+        ctx.restore();
+      }
+
+      // Draw concentric engraved brass orrery rings with tick marks
+      function drawEngravedRing(ctx, cx, cy, r, thickness, tickCount, rotation, accentAlpha) {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(rotation);
+
+        // Ring shadow
+        ctx.shadowColor = "rgba(0, 0, 0, 0.5)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+
+        // Main brass band
+        const grad = ctx.createLinearGradient(-r, -r, r, r);
+        grad.addColorStop(0, "#6d5024");
+        grad.addColorStop(0.28, "#cfa45b");
+        grad.addColorStop(0.55, "#8b6730");
+        grad.addColorStop(0.8, "#d9b36c");
+        grad.addColorStop(1, "#5c411b");
+
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = thickness;
+        ctx.stroke();
+
+        ctx.shadowColor = "transparent";
+
+        // Outer & inner bevel highlights
+        ctx.strokeStyle = `rgba(255, 232, 178, ${accentAlpha})`;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, r + thickness / 2 - 0.6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = "rgba(32, 21, 9, 0.65)";
+        ctx.beginPath();
+        ctx.arc(0, 0, r - thickness / 2 + 0.6, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Engraved degree tick marks
+        ctx.strokeStyle = `rgba(255, 224, 158, ${accentAlpha * 0.9})`;
+        for (let i = 0; i < tickCount; i++) {
+          const a = (i / tickCount) * Math.PI * 2;
+          const major = i % 6 === 0;
+          const inner = r - (major ? thickness * 0.48 : thickness * 0.25);
+          const outer = r + (major ? thickness * 0.48 : thickness * 0.25);
+          ctx.lineWidth = major ? 1.2 : 0.7;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+          ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      }
+
+      // Draw glowing central sun core
+      function drawSunCore(ctx, cx, cy, t) {
+        const pulse = 1 + Math.sin(t * 2.1) * 0.04;
+
+        ctx.save();
+        // Outer warm corona
+        const corona = ctx.createRadialGradient(cx, cy, 4, cx, cy, 92 * pulse);
+        corona.addColorStop(0, "rgba(255, 232, 168, 0.52)");
+        corona.addColorStop(0.28, "rgba(244, 174, 72, 0.24)");
+        corona.addColorStop(0.62, "rgba(196, 118, 38, 0.08)");
+        corona.addColorStop(1, "rgba(196, 118, 38, 0)");
+
+        ctx.fillStyle = corona;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 92 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Brass solar collar
+        ctx.strokeStyle = "rgba(232, 190, 112, 0.65)";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Incandescent sun sphere
+        const core = ctx.createRadialGradient(cx - 4, cy - 5, 2, cx, cy, 20 * pulse);
+        core.addColorStop(0, "#fffdf0");
+        core.addColorStop(0.35, "#ffe08a");
+        core.addColorStop(0.72, "#e89a34");
+        core.addColorStop(1, "#a65416");
+
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 20 * pulse, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
+      }
 
-        // Subtle ready label
+      // Render frame to the 2D context
+      function draw(ctx) {
+        const cx = STAGE.cx;
+        const cy = STAGE.cy;
+        const domeR = 216;
+
+        // Observatory wall backdrop (dark slate navy)
+        const wall = ctx.createRadialGradient(cx, cy, 40, cx, cy, WIDTH * 0.68);
+        wall.addColorStop(0, "#142033");
+        wall.addColorStop(0.55, "#0d1422");
+        wall.addColorStop(1, "#070b12");
+        ctx.fillStyle = wall;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // Reserved margins for gauges & balance meters
+        drawInstrumentMargins(ctx);
+
+        // Clip inside observatory dome window
         ctx.save();
-        ctx.fillStyle = "rgba(190, 210, 235, 0.35)";
-        ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(
-          `960 × 540  •  ${state.status.toUpperCase()}  •  ${Math.round(state.fps)} FPS`,
-          CENTER_X,
-          CENTER_Y
-        );
+        ctx.beginPath();
+        ctx.arc(cx, cy, domeR, 0, Math.PI * 2);
+        ctx.clip();
+
+        // Deep night sky gradient inside the dome window
+        const sky = ctx.createRadialGradient(cx, cy - 40, 20, cx, cy, domeR * 1.15);
+        sky.addColorStop(0, "#152540");
+        sky.addColorStop(0.6, "#0b1424");
+        sky.addColorStop(1, "#060a12");
+        ctx.fillStyle = sky;
+        ctx.fillRect(cx - domeR, cy - domeR, domeR * 2, domeR * 2);
+
+        // Starfield speckles with gentle twinkle
+        for (const s of STARS) {
+          const twinkle = 0.72 + Math.sin(state.time * s.speed + s.phase) * 0.28;
+          ctx.globalAlpha = s.alpha * twinkle;
+          ctx.fillStyle = s.tint;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Faint meridian & dome arch lines
+        ctx.strokeStyle = "rgba(148, 178, 214, 0.08)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - domeR);
+        ctx.lineTo(cx, cy + domeR);
+        ctx.moveTo(cx - domeR, cy);
+        ctx.lineTo(cx + domeR, cy);
+        ctx.stroke();
+
+        // Subtle curved dome ribs
+        for (const rx of [68, 136]) {
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, rx, domeR, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Recessed brass clockwork gears behind the main rings
+        drawBrassGear(ctx, cx - 122, cy - 78, 56, 32, 18, state.time * 0.08, 0.5);
+        drawBrassGear(ctx, cx + 132, cy + 72, 62, 36, 20, -state.time * 0.065, 0.48);
+        drawBrassGear(ctx, cx + 108, cy - 118, 34, 18, 12, state.time * 0.14, 0.42);
+
+        // Concentric engraved brass orrery rings
+        drawEngravedRing(ctx, cx, cy, 172, 6, 48, state.time * 0.03, 0.35);
+        drawEngravedRing(ctx, cx, cy, 124, 5, 36, -state.time * 0.045, 0.42);
+        drawEngravedRing(ctx, cx, cy, 76, 4.5, 24, state.time * 0.06, 0.48);
+
+        // Inner shadow along the dome aperture rim for depth
+        const innerShadow = ctx.createRadialGradient(cx, cy, domeR - 26, cx, cy, domeR);
+        innerShadow.addColorStop(0, "rgba(0, 0, 0, 0)");
+        innerShadow.addColorStop(1, "rgba(0, 0, 0, 0.65)");
+        ctx.fillStyle = innerShadow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, domeR, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.restore();
+
+        // Heavy engraved outer dome frame bezel
+        drawEngravedRing(ctx, cx, cy, domeR, 12, 72, 0, 0.42);
+
+        // Glowing central sun core
+        drawSunCore(ctx, cx, cy, state.time);
       }
 
       // Core requestAnimationFrame loop
