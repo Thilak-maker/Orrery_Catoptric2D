@@ -175,7 +175,20 @@
         fps: 0,
         frame: 0,
         selectedArmId: 1,
+        beamAngle: 0,
+        angularVel: 0,
+        crystalPos: 0, // Normalized along beam [-1, 1]
+        crystalVel: 0,
       };
+
+      // Balance beam physics constants
+      const BEAM_HALF_LEN = 195;
+      const MAX_BEAM_ANGLE = 0.14; // Radians (~8 degrees) inside the bottom tray
+      const BEAM_GRAVITY_TORQUE = 0.55;
+      const BEAM_SPRING = 2.6;
+      const BEAM_DAMPING = 3.2;
+      const CRYSTAL_GRAVITY = 2.8;
+      const CRYSTAL_DRAG = 1.9;
 
       // Epicycle arm data structure
       const arms = [
@@ -456,6 +469,47 @@
             r.charge = Math.max(0, r.charge - RECEIVER_DECAY_RATE * dt);
             r.heat = Math.max(0, r.heat - 1.4 * dt);
           }
+        }
+
+        // Balance beam torque from asymmetric mirror reflection, receiver hits, and crystal gravity
+        let reflectionTorque = 0;
+        for (const arm of arms) {
+          const { headX } = getArmGeometry(arm);
+          const lever = (headX - STAGE.cx) / DOME_RADIUS;
+          reflectionTorque += lever * Math.sin(arm.mirrorTilt) * 0.22;
+        }
+
+        let receiverTorque = 0;
+        for (const r of receivers) {
+          if (r.active || r.heat > 0.05) {
+            receiverTorque += Math.cos(r.angle) * (r.active ? 0.18 : 0.06 * r.heat);
+          }
+        }
+
+        const gravityTorque = state.crystalPos * BEAM_GRAVITY_TORQUE;
+        const restoringTorque = -state.beamAngle * BEAM_SPRING;
+        const dampingTorque = -state.angularVel * BEAM_DAMPING;
+
+        const netTorque =
+          reflectionTorque + receiverTorque + gravityTorque + restoringTorque + dampingTorque;
+
+        state.angularVel += netTorque * dt;
+        state.beamAngle = clamp(
+          state.beamAngle + state.angularVel * dt,
+          -MAX_BEAM_ANGLE,
+          MAX_BEAM_ANGLE
+        );
+        if (Math.abs(state.beamAngle) >= MAX_BEAM_ANGLE) {
+          state.angularVel *= -0.25;
+        }
+
+        // Fragile cyan crystal sliding along the tilting beam track
+        const crystalAccel =
+          Math.sin(state.beamAngle) * CRYSTAL_GRAVITY - state.crystalVel * CRYSTAL_DRAG;
+        state.crystalVel += crystalAccel * dt;
+        state.crystalPos = clamp(state.crystalPos + state.crystalVel * dt, -0.96, 0.96);
+        if (Math.abs(state.crystalPos) >= 0.96) {
+          state.crystalVel *= -0.35;
         }
       }
 
@@ -1076,6 +1130,95 @@
         }
       }
 
+      // Draw central tilting balance beam and fragile cyan crystal payload in the bottom tray
+      function drawBalanceBeam(ctx) {
+        const bx = WIDTH / 2;
+        const by = HEIGHT - 32;
+        const crystalX = state.crystalPos * BEAM_HALF_LEN;
+
+        ctx.save();
+        ctx.translate(bx, by);
+
+        // Central brass fulcrum pedestal
+        ctx.fillStyle = "#8e6a31";
+        ctx.strokeStyle = "rgba(255, 226, 160, 0.4)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, 1);
+        ctx.lineTo(-9, 13);
+        ctx.lineTo(9, 13);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Rotate beam track by beamAngle
+        ctx.rotate(state.beamAngle);
+
+        // Subtle shadow beneath beam
+        ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+        ctx.beginPath();
+        ctx.roundRect(-BEAM_HALF_LEN, 2, BEAM_HALF_LEN * 2, 4, 2);
+        ctx.fill();
+
+        // Metallic brass beam track
+        const beamGrad = ctx.createLinearGradient(-BEAM_HALF_LEN, 0, BEAM_HALF_LEN, 0);
+        beamGrad.addColorStop(0, "#755525");
+        beamGrad.addColorStop(0.5, "#d8b064");
+        beamGrad.addColorStop(1, "#755525");
+        ctx.fillStyle = beamGrad;
+        ctx.beginPath();
+        ctx.roundRect(-BEAM_HALF_LEN, -3, BEAM_HALF_LEN * 2, 6, 3);
+        ctx.fill();
+
+        // Faint center sweet-spot marker
+        const inSweetSpot = Math.abs(state.crystalPos) < 0.14;
+        ctx.fillStyle = inSweetSpot
+          ? "rgba(125, 244, 255, 0.28)"
+          : "rgba(125, 244, 255, 0.12)";
+        ctx.beginPath();
+        ctx.roundRect(-24, -7, 48, 14, 4);
+        ctx.fill();
+        ctx.strokeStyle = inSweetSpot
+          ? "rgba(148, 246, 255, 0.55)"
+          : "rgba(148, 224, 255, 0.22)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Endcap bumpers
+        for (const endX of [-BEAM_HALF_LEN, BEAM_HALF_LEN]) {
+          ctx.fillStyle = "#b58946";
+          ctx.beginPath();
+          ctx.arc(endX, 0, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Fragile cyan crystal payload (diamond)
+        ctx.save();
+        ctx.translate(crystalX, -5);
+        ctx.shadowColor = "rgba(92, 232, 255, 0.85)";
+        ctx.shadowBlur = 12;
+
+        const cGrad = ctx.createLinearGradient(-8, -9, 8, 9);
+        cGrad.addColorStop(0, "#e6fdff");
+        cGrad.addColorStop(0.45, "#67e8f9");
+        cGrad.addColorStop(1, "#0891b2");
+
+        ctx.fillStyle = cGrad;
+        ctx.strokeStyle = "#cffafe";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, -10);
+        ctx.lineTo(8, 0);
+        ctx.lineTo(0, 8);
+        ctx.lineTo(-8, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.restore();
+        ctx.restore();
+      }
+
       // Draw glowing central sun core
       function drawSunCore(ctx, cx, cy, t) {
         const pulse = 1 + Math.sin(t * 2.1) * 0.04;
@@ -1210,6 +1353,9 @@
 
         // Glowing central sun core
         drawSunCore(ctx, cx, cy, state.time);
+
+        // Tilting balance beam & fragile cyan crystal payload
+        drawBalanceBeam(ctx);
       }
 
       // Core requestAnimationFrame loop
