@@ -507,8 +507,12 @@
         input.draggingArmId = null;
       });
 
-      // Mouse click selection & drag aiming on mirror heads
+      // Mouse click selection & drag aiming on mirror heads (or advance on stageclear)
       canvas.addEventListener("pointerdown", (event) => {
+        if (state.status === "stageclear") {
+          advanceToNextStage();
+          return;
+        }
         if (arms.length === 0) return;
         const pt = getCanvasPoint(event);
         input.pointerX = pt.x;
@@ -703,18 +707,29 @@
         const reserveGain = activeCount * 5.2;
         state.solarReserve = clamp(state.solarReserve + (reserveGain - reserveDrain) * dt, 0, 100);
 
+        // Check stage completion when all receivers reach targetCharge
+        if (receivers.length > 0 && receivers.every((r) => r.charge >= r.targetCharge)) {
+          if (LEVELS[state.level + 1]) {
+            state.status = "stageclear";
+          } else {
+            state.status = "victory";
+          }
+          return;
+        }
+
         // Balance beam torque from asymmetric mirror reflection, receiver hits, and crystal gravity
+        const torqueScale = (LEVELS[state.level] && LEVELS[state.level].torqueScale) || 1.0;
         let reflectionTorque = 0;
         for (const arm of arms) {
           const { headX } = getArmGeometry(arm);
           const lever = (headX - STAGE.cx) / DOME_RADIUS;
-          reflectionTorque += lever * Math.sin(arm.mirrorTilt) * 0.22;
+          reflectionTorque += lever * Math.sin(arm.mirrorTilt) * 0.22 * torqueScale;
         }
 
         let receiverTorque = 0;
         for (const r of receivers) {
           if (r.active || r.heat > 0.05) {
-            receiverTorque += Math.cos(r.angle) * (r.active ? 0.18 : 0.06 * r.heat);
+            receiverTorque += Math.cos(r.angle) * (r.active ? 0.18 : 0.06 * r.heat) * torqueScale;
           }
         }
 
@@ -1865,8 +1880,42 @@
           ctx.restore();
         }
 
-        // Fracture / loss state overlay
-        if (state.status === "gameover") {
+        // Stage clear / Victory / Fracture overlays
+        if (state.status === "stageclear") {
+          ctx.save();
+          ctx.fillStyle = "rgba(8, 12, 22, 0.72)";
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#ffe08a";
+          ctx.font = 'bold 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("STAGE 1 COMPLETE", STAGE.cx, STAGE.cy - 20);
+
+          ctx.fillStyle = "#7ef0ba";
+          ctx.font = 'bold 14px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("NEXT STAGE (LEVEL 2)", STAGE.cx, STAGE.cy + 14);
+
+          ctx.fillStyle = "rgba(226, 232, 240, 0.72)";
+          ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("PRESS ENTER, SPACE, OR CLICK", STAGE.cx, STAGE.cy + 40);
+          ctx.restore();
+        } else if (state.status === "victory") {
+          ctx.save();
+          ctx.fillStyle = "rgba(8, 14, 24, 0.74)";
+          ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#7ef0ba";
+          ctx.font = 'bold 26px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("OBSERVATORY ALIGNED", STAGE.cx, STAGE.cy - 14);
+
+          ctx.fillStyle = "rgba(226, 232, 240, 0.8)";
+          ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+          ctx.fillText("PRESS R TO PLAY AGAIN", STAGE.cx, STAGE.cy + 20);
+          ctx.restore();
+        } else if (state.status === "gameover") {
           ctx.save();
           ctx.fillStyle = "rgba(8, 10, 18, 0.72)";
           ctx.fillRect(0, 0, WIDTH, HEIGHT);
