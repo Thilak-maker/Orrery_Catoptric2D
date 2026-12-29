@@ -133,8 +133,34 @@
       const HEIGHT = canvas.height;
       const CENTER_X = WIDTH / 2;
       const CENTER_Y = HEIGHT / 2;
+      const MAX_DT = 0.05; // Clamp deltaTime to 50ms to prevent huge jumps
 
-      function renderBackdrop() {
+      // Global game state
+      const state = {
+        status: "running", // e.g., "title" | "running" | "paused" | "gameover"
+        time: 0,
+        dt: 0,
+        fps: 0,
+        frame: 0,
+      };
+
+      // Update simulation logic using delta time (seconds)
+      function update(dt) {
+        state.dt = dt;
+        state.frame += 1;
+
+        if (dt > 0) {
+          const instantFps = 1 / dt;
+          state.fps = state.fps === 0 ? instantFps : state.fps * 0.9 + instantFps * 0.1;
+        }
+
+        if (state.status !== "running") return;
+
+        state.time += dt;
+      }
+
+      // Render frame to the 2D context
+      function draw(ctx) {
         // Dark slate navy canvas background
         const bg = ctx.createRadialGradient(
           CENTER_X,
@@ -169,6 +195,16 @@
         ctx.moveTo(0, CENTER_Y);
         ctx.lineTo(WIDTH, CENTER_Y);
         ctx.stroke();
+
+        // Subtle orbiting marker to verify the core loop & deltaTime
+        const angle = state.time * 0.65;
+        const orbX = CENTER_X + Math.cos(angle) * 170;
+        const orbY = CENTER_Y + Math.sin(angle) * 170;
+
+        ctx.fillStyle = "rgba(168, 206, 255, 0.85)";
+        ctx.beginPath();
+        ctx.arc(orbX, orbY, 3.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
 
         // Subtle ready label
@@ -177,11 +213,33 @@
         ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText("960 × 540  •  2D CONTEXT READY", CENTER_X, CENTER_Y);
+        ctx.fillText(
+          `960 × 540  •  ${state.status.toUpperCase()}  •  ${Math.round(state.fps)} FPS`,
+          CENTER_X,
+          CENTER_Y
+        );
         ctx.restore();
       }
 
-      renderBackdrop();
+      // Core requestAnimationFrame loop
+      let lastTimestamp = null;
+
+      function gameLoop(timestamp) {
+        if (lastTimestamp === null) {
+          lastTimestamp = timestamp;
+        }
+
+        const rawDt = (timestamp - lastTimestamp) / 1000;
+        lastTimestamp = timestamp;
+        const dt = Math.min(Math.max(rawDt, 0), MAX_DT);
+
+        update(dt);
+        draw(ctx);
+
+        window.requestAnimationFrame(gameLoop);
+      }
+
+      window.requestAnimationFrame(gameLoop);
     })();
   </script>
 </body>
